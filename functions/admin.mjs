@@ -1,6 +1,6 @@
 // The shop owner's panel: sign-in, orders, status changes, and publishing products.json / photos (no GitHub key on her phone).
 import { reply, preflight, ip, ghGet, ghPut, loadShop, clean, changeStock } from '../lib/shop.mjs';
-import { listOrders, getOrder, saveOrder, stats, rebuildIndex } from '../lib/orders.mjs';
+import { listOrders, getOrder, saveOrder, stats, rebuildIndex, removeOrder } from '../lib/orders.mjs';
 import { login, check, rotate } from '../lib/auth.mjs';
 import { customerUpdate, send } from '../lib/mail.mjs';
 import { NAMES, setSecret, secretInfo } from '../lib/secrets.mjs';
@@ -42,6 +42,7 @@ export default async (req) => {
 
   try {
     if (a === 'orders') { const list = b.rebuild ? await rebuildIndex() : await listOrders(); return reply(200, { list, stats: stats(list) }); }
+    if (a === 'remove') { const r = await removeOrder(+b.n); return r.error ? reply(r.status, { error: r.error }) : reply(200, { list: r.list, stats: stats(r.list) }); }
     if (a === 'order') { const o = await getOrder(+b.n); return o ? reply(200, { order: o }) : reply(404, { error: 'Δεν βρέθηκε' }); }
 
     if (a === 'update') {

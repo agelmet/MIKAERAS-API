@@ -11,6 +11,12 @@
   directory = "functions"
   node_bundler = "esbuild"
   included_files = ["lib/**", "config.mjs"]
+# the bare address forwards to the shop (functions/home.mjs)
+[[redirects]]
+  from = "/"
+  to = "/.netlify/functions/home"
+  status = 200
+  force = true
 [[headers]]
   for = "/*"
   [headers.values]
