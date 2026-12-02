@@ -15,4 +15,4 @@ async function cardReady() {
     v.charges = !!(r.ok && j.charges_enabled); v.checked = Date.now(); await s.setJSON('cfg/STRIPE_SECRET_KEY', v); return v.charges;
   } catch { return false; }
 }
-export default async (req) => preflight(req) || reply(200, { card: await cardReady(), mail: !!(await secret('RESEND_API_KEY')), stock: !!(await secret('GITHUB_TOKEN')) });
+export default async (req) => preflight(req) || reply(200, { card: await cardReady(), mail: !!(await secret('RESEND_API_KEY')), stock: !!(await secret('GITHUB_TOKEN')), track: true });

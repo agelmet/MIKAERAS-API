@@ -5,6 +5,7 @@ import { login, check, rotate } from '../lib/auth.mjs';
 import { customerUpdate, send } from '../lib/mail.mjs';
 import { NAMES, setSecret, secretInfo } from '../lib/secrets.mjs';
 import C from '../config.mjs';
+import { statDays } from '../lib/extra.mjs';
 
 /* A pasted key is checked against the real service before it is kept. */
 async function verifyKey(name, k) {
@@ -42,6 +43,7 @@ export default async (req) => {
 
   try {
     if (a === 'orders') { const list = b.rebuild ? await rebuildIndex() : await listOrders(); return reply(200, { list, stats: stats(list) }); }
+    if (a === 'stats') return reply(200, { days: await statDays(await listOrders(), 30) });
     if (a === 'remove') { const r = await removeOrder(+b.n); return r.error ? reply(r.status, { error: r.error }) : reply(200, { list: r.list, stats: stats(r.list) }); }
     if (a === 'order') { const o = await getOrder(+b.n); return o ? reply(200, { order: o }) : reply(404, { error: 'Δεν βρέθηκε' }); }
 
