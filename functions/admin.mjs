@@ -3,6 +3,29 @@ import { reply, preflight, ip, ghGet, ghPut, loadShop, clean, changeStock } from
 import { listOrders, getOrder, saveOrder, stats, rebuildIndex } from '../lib/orders.mjs';
 import { login, check, rotate } from '../lib/auth.mjs';
 import { customerUpdate, send } from '../lib/mail.mjs';
+import { NAMES, setSecret, secretInfo } from '../lib/secrets.mjs';
+import C from '../config.mjs';
+
+/* A pasted key is checked against the real service before it is kept. */
+async function verifyKey(name, k) {
+  const get = (u, h) => fetch(u, { headers: h }).then(async (r) => ({ ok: r.ok, s: r.status, j: await r.json().catch(() => ({})) }));
+  if (name === 'STRIPE_SECRET_KEY') {
+    if (!/^(sk|rk)_(live|test)_[A-Za-z0-9]{10,}$/.test(k)) throw new Error('Το κλειδί Stripe ξεκινά με sk_live_ (ή rk_live_).');
+    const r = await get('https://api.stripe.com/v1/account', { Authorization: `Bearer ${k}` });
+    if (!r.ok) throw new Error('Το Stripe δεν δέχτηκε το κλειδί: ' + ((r.j.error && r.j.error.message) || r.s));
+    return { acct: r.j.id, name: (r.j.business_profile && r.j.business_profile.name) || (r.j.settings && r.j.settings.dashboard && r.j.settings.dashboard.display_name) || '', live: k.includes('_live_'), charges: !!r.j.charges_enabled };
+  }
+  if (name === 'GITHUB_TOKEN') {
+    const r = await get(`https://api.github.com/repos/${C.repo}/contents/products.json?ref=${C.branch}`, { Authorization: `Bearer ${k}`, Accept: 'application/vnd.github+json', 'User-Agent': 'advon-shop' });
+    if (!r.ok) throw new Error('Το GitHub δεν δέχτηκε το κλειδί (' + r.s + ').');
+    return {};
+  }
+  if (name === 'RESEND_API_KEY') {
+    if (!/^re_[A-Za-z0-9_]{10,}$/.test(k)) throw new Error('Το κλειδί Resend ξεκινά με re_.');
+    return {};
+  }
+  throw new Error('unknown');
+}
 
 const FILE_OK = /^(products\.json|img\/p\/[a-z0-9][a-z0-9._-]{0,90}\.(webp|jpe?g|png|avif))$/;
 const STATUS = ['open', 'shipped', 'delivered', 'cancelled'];
@@ -69,6 +92,13 @@ export default async (req) => {
         catch (e) { if (e.status !== 409 && e.status !== 422) throw e; }
       }
       return reply(409, { error: 'conflict' });
+    }
+    if (a === 'keys') return reply(200, { keys: await secretInfo() });
+    if (a === 'key') {
+      if (!NAMES.includes(b.name)) return reply(400, { error: 'name' });
+      const k = String(b.value || '').trim();
+      try { const info = await verifyKey(b.name, k); await setSecret(b.name, k, info); return reply(200, { keys: await secretInfo() }); }
+      catch (e) { return reply(400, { error: e.message }); }
     }
     if (a === 'newcode') { const r = await rotate(b.code, ip(req)); return r.error ? reply(r.status, { error: r.error }) : reply(200, r); }
     return reply(400, { error: 'unknown action' });
