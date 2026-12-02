@@ -1,12 +1,13 @@
 // Card payment: a secure Stripe page for the whole cart. Prices, discounts and shipping are recalculated here.
 import C from '../config.mjs';
-import { reply, preflight, loadShop, price, stripe, env, returnBase, absUrl, cleanCustomer, ip } from '../lib/shop.mjs';
+import { reply, preflight, loadShop, price, stripe, returnBase, absUrl, cleanCustomer, ip } from '../lib/shop.mjs';
 import { limited } from '../lib/orders.mjs';
+import { secret } from '../lib/secrets.mjs';
 
 export default async (req) => {
   const pf = preflight(req); if (pf) return pf;
   if (req.method !== 'POST') return reply(405, { error: 'POST only' });
-  if (!env('STRIPE_SECRET_KEY')) return reply(503, { error: 'Η πληρωμή με κάρτα δεν είναι διαθέσιμη αυτή τη στιγμή. Διαλέξτε IRIS ή αντικαταβολή.' });
+  if (!(await secret('STRIPE_SECRET_KEY'))) return reply(503, { error: 'Η πληρωμή με κάρτα δεν είναι διαθέσιμη αυτή τη στιγμή. Διαλέξτε IRIS ή αντικαταβολή.' });
   try {
     if (await limited('checkout', ip(req), 40)) return reply(429, { error: 'Πολλές προσπάθειες. Δοκιμάστε ξανά σε λίγο.' });
     const order = await req.json(); order.pay = 'card';
