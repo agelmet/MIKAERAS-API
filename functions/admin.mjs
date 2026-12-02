@@ -1,0 +1,79 @@
+// The shop owner's panel: sign-in, orders, status changes, and publishing products.json / photos (no GitHub key on her phone).
+import { reply, preflight, ip, ghGet, ghPut, loadShop, clean, changeStock } from '../lib/shop.mjs';
+import { listOrders, getOrder, saveOrder, stats, rebuildIndex } from '../lib/orders.mjs';
+import { login, check, rotate } from '../lib/auth.mjs';
+import { customerUpdate, send } from '../lib/mail.mjs';
+
+const FILE_OK = /^(products\.json|img\/p\/[a-z0-9][a-z0-9._-]{0,90}\.(webp|jpe?g|png|avif))$/;
+const STATUS = ['open', 'shipped', 'delivered', 'cancelled'];
+const PAY = ['paid', 'pending', 'on_delivery', 'refunded'];
+
+export default async (req) => {
+  const pf = preflight(req); if (pf) return pf;
+  if (req.method !== 'POST') return reply(405, { error: 'POST only' });
+  let b; try { b = await req.json(); } catch { return reply(400, { error: 'bad json' }); }
+  const a = b.a;
+
+  if (a === 'login') { const r = await login(b.code, ip(req)); return r.error ? reply(r.status, { error: r.error }) : reply(200, { token: r.token }); }
+  if (!(await check(req))) return reply(401, { error: 'Η σύνδεση έληξε. Συνδεθείτε ξανά.' });
+
+  try {
+    if (a === 'orders') { const list = b.rebuild ? await rebuildIndex() : await listOrders(); return reply(200, { list, stats: stats(list) }); }
+    if (a === 'order') { const o = await getOrder(+b.n); return o ? reply(200, { order: o }) : reply(404, { error: 'Δεν βρέθηκε' }); }
+
+    if (a === 'update') {
+      const o = await getOrder(+b.n); if (!o) return reply(404, { error: 'Δεν βρέθηκε' });
+      const set = b.set || {}, notes = [], now = new Date().toISOString();
+      let mailKind = null;
+      if (set.tracking) o.tracking = { courier: clean(set.tracking.courier, 60), code: clean(set.tracking.code, 80), url: /^https:\/\//.test(set.tracking.url || '') ? clean(set.tracking.url, 400) : '' };
+      if (set.payStatus && PAY.includes(set.payStatus) && set.payStatus !== o.pay.status) {
+        o.pay.status = set.payStatus;
+        notes.push({ paid: 'Σημειώθηκε ως πληρωμένη', pending: 'Σημειώθηκε ως απλήρωτη', on_delivery: 'Πληρωμή με αντικαταβολή', refunded: 'Επιστροφή χρημάτων' }[set.payStatus]);
+        if (set.payStatus === 'paid' && o.pay.method !== 'card') mailKind = 'paid';
+      }
+      if (set.status && STATUS.includes(set.status) && set.status !== o.status) {
+        const was = o.status; o.status = set.status;
+        notes.push({ open: 'Ξανά προς αποστολή', shipped: 'Απεστάλη', delivered: 'Παραδόθηκε', cancelled: 'Ακυρώθηκε' }[set.status]);
+        if (set.status !== 'open') mailKind = set.status;
+        if (set.status === 'cancelled' && b.restock && !o.restocked) {
+          try { await changeStock(o.lines.map((l) => ({ id: l.id, s: l.size, q: -l.q })), `Ακύρωση ${o.number}: επιστροφή τεμαχίων`); o.restocked = true; notes.push('Τα τεμάχια γύρισαν στο απόθεμα'); }
+          catch (e) { notes.push('Τα τεμάχια ΔΕΝ γύρισαν στο απόθεμα — αλλάξτε τα από τα Προϊόντα'); }
+        }
+        if (was === 'cancelled' && set.status !== 'cancelled' && o.restocked) {
+          try { await changeStock(o.lines.map((l) => ({ id: l.id, s: l.size, q: l.q })), `Επαναφορά ${o.number}`); o.restocked = false; } catch {}
+        }
+      }
+      if (typeof set.memo === 'string') o.memo = clean(set.memo, 2000);
+      notes.forEach((what) => o.history.push({ at: now, what }));
+      let mailed = false;
+      if (b.notify && mailKind && o.customer.email) {
+        const data = await loadShop().catch(() => ({ settings: {} }));
+        const r = await send(o.customer.email, customerUpdate(mailKind, o, data), (data.settings || {}).email);
+        if (r.ok) { mailed = true; o.history.push({ at: now, what: `Email στην πελάτισσα: ${{ shipped: 'απεστάλη', delivered: 'παραδόθηκε', paid: 'πληρωμή ελήφθη', cancelled: 'ακύρωση' }[mailKind]}` }); }
+      }
+      await saveOrder(o);
+      return reply(200, { order: o, mailed });
+    }
+
+    if (a === 'file-get') {
+      if (!FILE_OK.test(b.path || '')) return reply(400, { error: 'path' });
+      const f = await ghGet(b.path); return reply(200, f ? { content: f.content, sha: f.sha } : { content: null });
+    }
+    if (a === 'file-put') {
+      if (!FILE_OK.test(b.path || '') || typeof b.content !== 'string') return reply(400, { error: 'path' });
+      if (b.content.length > 5_500_000) return reply(413, { error: 'Η φωτογραφία είναι πολύ μεγάλη' });
+      if (b.path === 'products.json') { try { const d = JSON.parse(Buffer.from(b.content, 'base64').toString('utf8')); if (!Array.isArray(d.products) || !d.settings) throw 0; } catch { return reply(400, { error: 'Το αρχείο δεν είναι σωστό' }); } }
+      for (let i = 0; i < 4; i++) {
+        const cur = await ghGet(b.path);
+        try { await ghPut(b.path, b.content, clean(b.msg, 100) || 'Ενημέρωση από τον πίνακα', cur ? cur.sha : undefined); return reply(200, { ok: true }); }
+        catch (e) { if (e.status !== 409 && e.status !== 422) throw e; }
+      }
+      return reply(409, { error: 'conflict' });
+    }
+    if (a === 'newcode') { const r = await rotate(b.code, ip(req)); return r.error ? reply(r.status, { error: r.error }) : reply(200, r); }
+    return reply(400, { error: 'unknown action' });
+  } catch (e) {
+    console.error(e);
+    return reply(500, { error: 'Κάτι πήγε στραβά. Δοκιμάστε ξανά.' });
+  }
+};
