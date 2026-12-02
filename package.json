@@ -1,0 +1,7 @@
+{
+  "name": "mikaeras-shop-api",
+  "private": true,
+  "type": "module",
+  "description": "MIKAERAS e-shop service: orders (#0001…), Stripe card payments, IRIS / cash on delivery, branded e-mails, owner panel API.",
+  "dependencies": { "@netlify/blobs": "^11.1.12" }
+}
