@@ -1,0 +1,17 @@
+# MIKAERAS shop service (Netlify). The shop itself is static (GitHub Pages) — only this part runs on Netlify.
+# Environment variables (Project configuration → Environment variables), pasted by Angelo:
+#   STRIPE_SECRET_KEY   sk_live_… (MIKAERAS Stripe account) — without it, card payment is hidden and IRIS / αντικαταβολή still work
+#   RESEND_API_KEY      Advon CLIENTS Resend account (mail.advonmedia.com)
+#   GITHUB_TOKEN        fine-grained: only agelmet/MIKAERAS, Contents read & write
+# Stripe webhook (once Stripe is activated): https://<this site>/.netlify/functions/stripe-webhook
+#   events: checkout.session.completed, checkout.session.async_payment_succeeded (no signing secret needed: every event is read back from Stripe)
+[build]
+  publish = "public"
+[functions]
+  directory = "functions"
+  node_bundler = "esbuild"
+  included_files = ["lib/**", "config.mjs"]
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag = "noindex"
